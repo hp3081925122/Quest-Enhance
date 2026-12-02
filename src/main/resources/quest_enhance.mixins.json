@@ -30,6 +30,7 @@
     "MultilineTextEditorScreenMixin",
     "MultilineTextEditorToolbarMixin",
     "QuestDescriptionFieldMixin",
+    "PanelMixin",
     "QuestButtonMixin",
     "QuestButtonAccessor",
     "QuestLinkButtonAccessor",

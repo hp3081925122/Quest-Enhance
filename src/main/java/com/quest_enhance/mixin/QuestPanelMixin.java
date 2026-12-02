@@ -11,6 +11,7 @@ import com.quest_enhance.client.clipboard.ChapterClipboardImage;
 import com.quest_enhance.client.media.GifSelectionScreen;
 import com.quest_enhance.client.media.VideoSelectionScreen;
 import com.quest_enhance.client.media.VideoSupport;
+import com.quest_enhance.client.quest.QuestPanelDrawHook;
 import com.quest_enhance.client.quest.QuestSelectionTransform;
 import com.quest_enhance.client.quest.TaskTypeSelectionScreen;
 import com.quest_enhance.common.ChapterBackground;
@@ -57,7 +58,6 @@ import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.ModifyArg;
 import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
@@ -69,8 +69,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 
-@Mixin(value = QuestPanel.class, remap = false)
-public abstract class QuestPanelMixin {
+@Mixin(value = QuestPanel.class, priority = 1500, remap = false)
+public abstract class QuestPanelMixin implements QuestPanelDrawHook {
     @Unique
     private static final int quest_enhance$HIDDEN_LINE_RED = 196;
 
@@ -83,6 +83,9 @@ public abstract class QuestPanelMixin {
     @Unique
     private static final ImageIcon quest_enhance$DECORATIVE_LINE_TEXTURE =
             (ImageIcon) Icon.getIcon("quest_enhance:textures/gui/decorative_line.png");
+
+    @Unique
+    private boolean quest_enhance$recoloring_hidden_line;
 
     @Unique
     private static final Map<Identifier, Icon<?>> quest_enhance$chapter_background_icons = new HashMap<>();
@@ -127,30 +130,23 @@ public abstract class QuestPanelMixin {
         }
     }
 
-    // 在原生前置线绘制完成后叠加本模组的装饰折线
-    @Inject(method = "drawOffsetBackground", at = @At("TAIL"))
-    private void quest_enhance$draw_decorative_lines(
+    // 在原生前置线绘制完成后叠加本模组的装饰折线，由 PanelMixin 在 drawOffsetBackground 后触发
+    @Override
+    @Unique
+    public void quest_enhance$draw_decorative_lines(
             GuiGraphicsExtractor graphics,
             Theme theme,
             int x,
             int y,
             int width,
-            int height,
-            CallbackInfo callback_info
+            int height
     ) {
         quest_enhance$render_decorative_dependency_line(graphics, theme, x, y, width, height);
     }
 
-    // 按单条前置线设置隐藏、悬停显示或编辑模式专用颜色
-    @Redirect(
-            method = "drawOffsetBackground",
-            at = @At(
-                    value = "INVOKE",
-                    target = "Ldev/ftb/mods/ftbquests/client/gui/quests/QuestPanel;renderConnection(Lnet/minecraft/client/gui/GuiGraphicsExtractor;Ldev/ftb/mods/ftblibrary/icon/Icon;Ldev/ftb/mods/ftbquests/client/gui/quests/QuestButton;Ldev/ftb/mods/ftbquests/client/gui/quests/QuestButton;Lorg/joml/Matrix3x2fStack;FIIIIIF)V"
-            )
-    )
+    // 直接拦截 renderConnection，兼顾原版与其它模组接管 drawOffsetBackground 后的前置线隐藏与变色
+    @Inject(method = "renderConnection", at = @At("HEAD"), cancellable = true)
     private void quest_enhance$render_hidden_dependency_line(
-            QuestPanel panel,
             GuiGraphicsExtractor graphics,
             Icon<?> dependency_line_texture,
             QuestButton source,
@@ -162,20 +158,22 @@ public abstract class QuestPanelMixin {
             int blue,
             int start_alpha,
             int end_alpha,
-            float texture_offset
+            float texture_offset,
+            CallbackInfo callback_info
     ) {
+        if (this.quest_enhance$recoloring_hidden_line) {
+            return;
+        }
+
         // 查看任务详情时隐藏底层画布的原生前置线，避免线条从详情面板底部露出
         if (this.questScreen.isViewingQuest()) {
+            callback_info.cancel();
             return;
         }
 
         QuestButton source_button = source;
         Chapter chapter = ((QuestScreenAccessor) (Object) this.questScreen).quest_enhance$get_selected_chapter();
         if (chapter == null) {
-            ((QuestPanelAccessor) panel).quest_enhance$render_connection(
-                    graphics, dependency_line_texture, source, dependency, pose, half_width, red, green, blue,
-                    start_alpha, end_alpha, texture_offset
-            );
             return;
         }
 
@@ -185,28 +183,27 @@ public abstract class QuestPanelMixin {
                 .find(chapter, HiddenDependencyLines.nodeKey(source_quest), HiddenDependencyLines.nodeKey(dependency_quest))
                 .orElse(null);
         if (line == null) {
-            ((QuestPanelAccessor) panel).quest_enhance$render_connection(
-                    graphics, dependency_line_texture, source, dependency, pose, half_width, red, green, blue,
-                    start_alpha, end_alpha, texture_offset
-            );
             return;
         }
 
         boolean editing = ((QuestScreenAccessor) (Object) this.questScreen).quest_enhance$get_file().canEdit()
                 && !this.questScreen.isViewingQuest();
         if (editing) {
-            ((QuestPanelAccessor) panel).quest_enhance$render_connection(
-                    graphics, dependency_line_texture, source, dependency, pose, half_width,
-                    quest_enhance$HIDDEN_LINE_RED,
-                    quest_enhance$HIDDEN_LINE_GREEN,
-                    quest_enhance$HIDDEN_LINE_BLUE,
-                    start_alpha, end_alpha, texture_offset
-            );
-        } else if (line.reveal_on_hover() && (source.isMouseOver() || dependency.isMouseOver())) {
-            ((QuestPanelAccessor) panel).quest_enhance$render_connection(
-                    graphics, dependency_line_texture, source, dependency, pose, half_width, red, green, blue,
-                    start_alpha, end_alpha, texture_offset
-            );
+            this.quest_enhance$recoloring_hidden_line = true;
+            try {
+                ((QuestPanelAccessor) (Object) this).quest_enhance$render_connection(
+                        graphics, dependency_line_texture, source, dependency, pose, half_width,
+                        quest_enhance$HIDDEN_LINE_RED,
+                        quest_enhance$HIDDEN_LINE_GREEN,
+                        quest_enhance$HIDDEN_LINE_BLUE,
+                        start_alpha, end_alpha, texture_offset
+                );
+            } finally {
+                this.quest_enhance$recoloring_hidden_line = false;
+            }
+            callback_info.cancel();
+        } else if (!(line.reveal_on_hover() && (source.isMouseOver() || dependency.isMouseOver()))) {
+            callback_info.cancel();
         }
     }
 

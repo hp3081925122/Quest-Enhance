@@ -108,13 +108,13 @@ public abstract class QuestScreenMixin {
     @Unique
     private boolean quest_enhance$logged_selection_overlay;
 
-    // 在原版任务书背景层绘制当前章节自定义背景，位于框选矩形和任务面板之前
+    // 在原版任务书背景层绘制当前章节自定义背景，避开其它模组对 BaseScreen.drawBackground 的重定向
     @Inject(
             method = "drawBackground",
             at = @At(
-                    value = "INVOKE",
-                    target = "Ldev/ftb/mods/ftblibrary/client/gui/widget/BaseScreen;drawBackground(Lnet/minecraft/client/gui/GuiGraphicsExtractor;Ldev/ftb/mods/ftblibrary/client/gui/theme/Theme;IIII)V",
-                    shift = At.Shift.AFTER
+                    value = "FIELD",
+                    target = "Ldev/ftb/mods/ftbquests/quest/theme/property/ThemeProperties;WIDGET_BORDER:Ldev/ftb/mods/ftbquests/quest/theme/property/ColorProperty;",
+                    shift = At.Shift.BEFORE
             )
     )
     private void quest_enhance$draw_chapter_background(
