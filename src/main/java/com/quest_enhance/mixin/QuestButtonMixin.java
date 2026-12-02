@@ -1,10 +1,12 @@
 package com.quest_enhance.mixin;
 
+import com.quest_enhance.QuestEnhance;
 import com.quest_enhance.access.KillTaskAccessor;
 import com.quest_enhance.QuestBackground;
 import com.quest_enhance.client.canvas.DecorativeLineMenus;
 import com.quest_enhance.client.canvas.HiddenDependencyLineMenus;
 import com.quest_enhance.client.quest.QuestBackgroundMenus;
+import com.quest_enhance.client.quest.QuestButtonDrawHook;
 import com.quest_enhance.client.config.QuestEnhanceClientConfig;
 import com.quest_enhance.client.media.VideoSupport;
 import com.quest_enhance.client.quest.KillTaskEntityPreview;
@@ -13,9 +15,12 @@ import com.quest_enhance.client.quest.QuestSelectionTransform;
 import com.quest_enhance.client.quest.QuestEntityModel;
 import com.quest_enhance.client.quest.QuestVideoData;
 import com.quest_enhance.compat.QuestsAdditionsCompatibility;
+import dev.ftb.mods.ftblibrary.icon.Color4I;
 import dev.ftb.mods.ftblibrary.icon.Icon;
 import dev.ftb.mods.ftblibrary.icon.ItemIcon;
+import dev.ftb.mods.ftblibrary.ui.Button;
 import dev.ftb.mods.ftblibrary.ui.ContextMenuItem;
+import dev.ftb.mods.ftblibrary.ui.Panel;
 import dev.ftb.mods.ftblibrary.ui.Theme;
 import dev.ftb.mods.ftblibrary.ui.input.MouseButton;
 import dev.ftb.mods.ftbquests.client.gui.quests.QuestButton;
@@ -44,8 +49,12 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import java.util.Collection;
 import java.util.List;
 
-@Mixin(value = QuestButton.class, remap = false)
-public abstract class QuestButtonMixin {
+@Mixin(value = QuestButton.class, priority = 1500, remap = false)
+public abstract class QuestButtonMixin extends Button implements QuestButtonDrawHook {
+    protected QuestButtonMixin(Panel panel, Component title, Icon icon) {
+        super(panel, title, icon);
+    }
+
     @Shadow
     @Final
     protected QuestScreen questScreen;
@@ -57,6 +66,34 @@ public abstract class QuestButtonMixin {
     @Unique
     private KillTaskEntityPreview quest_enhance$entity_preview;
 
+    @Unique
+    private Icon quest_enhance$saved_icon;
+
+    @Unique
+    private boolean quest_enhance$vanilla_draw_reached;
+
+    @Unique
+    private boolean quest_enhance$logged_compat_fallback;
+
+    @Override
+    @Unique
+    public void quest_enhance$prepare_draw() {
+        this.quest_enhance$vanilla_draw_reached = false;
+        this.quest_enhance$saved_icon = null;
+        if (this.quest_enhance$should_hide_original_icon()) {
+            this.quest_enhance$saved_icon = this.icon;
+            this.icon = Color4I.empty();
+        }
+    }
+
+    @Unique
+    private boolean quest_enhance$should_hide_original_icon() {
+        ItemStack raw_icon = ((QuestObjectBaseAccessor) (Object) this.quest).quest_enhance$get_raw_icon();
+        return this.quest_enhance$get_entity_model() != null
+                || this.quest_enhance$has_tag_kill_model()
+                || QuestVideoData.isPlaceholder(raw_icon);
+    }
+
     // 阻止原图标绘制，为手动模型或自动击杀任务模型保留节点中央区域
     @Redirect(
             method = "draw",
@@ -67,24 +104,44 @@ public abstract class QuestButtonMixin {
             )
     )
     private boolean quest_enhance$hide_replaced_icon(Icon icon) {
-        ItemStack raw_icon = ((QuestObjectBaseAccessor) (Object) this.quest).quest_enhance$get_raw_icon();
-        return this.quest_enhance$get_entity_model() != null
-                || this.quest_enhance$has_tag_kill_model()
-                || QuestVideoData.isPlaceholder(raw_icon)
-                || icon.isEmpty();
+        return this.quest_enhance$should_hide_original_icon() || icon.isEmpty();
     }
 
-    // 在配置了视频的任务节点右下角绘制独立播放区域
-    @Inject(method = "draw", at = @At("TAIL"))
-    private void quest_enhance$draw_video_button(
+    // 由 PanelMixin 在 drawWidget 结束后调用，恢复图标、补绘被其它模组跳过的自定义内容并绘制视频播放区域
+    @Override
+    @Unique
+    public void quest_enhance$finish_draw(
             GuiGraphics graphics,
             Theme theme,
             int x,
             int y,
             int width,
-            int height,
-            CallbackInfo callback_info
+            int height
     ) {
+        if (this.quest_enhance$saved_icon != null) {
+            this.icon = this.quest_enhance$saved_icon;
+            this.quest_enhance$saved_icon = null;
+        }
+
+        // 若其它模组在 HEAD 取消了原版 draw，则补绘本模组的自定义背景与 3D 实体模型
+        if (!this.quest_enhance$vanilla_draw_reached) {
+            if (!this.quest_enhance$logged_compat_fallback) {
+                QuestEnhance.LOGGER.debug(
+                        "QuestButton.draw was intercepted before vanilla path; applying Quest Enhance fallback rendering for quest {}",
+                        this.quest.getId()
+                );
+                this.quest_enhance$logged_compat_fallback = true;
+            }
+            boolean drew_custom_background = this.quest_enhance$render_custom_background(graphics, x, y, width, height);
+            if (drew_custom_background && !this.quest_enhance$should_hide_original_icon() && !this.icon.isEmpty()) {
+                int icon_size = (int) ((float) width * 0.6666667F * (float) this.quest.getIconScale());
+                int icon_x = x + (width - icon_size) / 2;
+                int icon_y = y + (height - icon_size) / 2;
+                this.icon.draw(graphics, icon_x, icon_y, icon_size, icon_size);
+            }
+            this.quest_enhance$render_entity_model(graphics, x, y, width, height);
+        }
+
         ItemStack raw_icon = ((QuestObjectBaseAccessor) (Object) this.quest).quest_enhance$get_raw_icon();
         if (QuestVideoData.getVideo(raw_icon).isEmpty()) {
             return;
@@ -207,16 +264,33 @@ public abstract class QuestButtonMixin {
             int height,
             CallbackInfo callback_info
     ) {
+        this.quest_enhance$render_custom_background(graphics, x, y, width, height);
+    }
+
+    @Unique
+    private boolean quest_enhance$render_custom_background(
+            GuiGraphics graphics,
+            int x,
+            int y,
+            int width,
+            int height
+    ) {
         if ((Object) this instanceof QuestLinkButton) {
-            return;
+            return false;
         }
 
-        QuestBackground.get(this.quest).ifPresent(resource_location -> {
-            Icon background_icon = Icon.getIcon(resource_location);
-            if (!background_icon.isEmpty()) {
-                background_icon.draw(graphics, x, y, width, height);
-            }
-        });
+        ResourceLocation resource_location = QuestBackground.get(this.quest).orElse(null);
+        if (resource_location == null) {
+            return false;
+        }
+
+        Icon background_icon = Icon.getIcon(resource_location);
+        if (background_icon.isEmpty()) {
+            return false;
+        }
+
+        background_icon.draw(graphics, x, y, width, height);
+        return true;
     }
 
     // 在节点背景之后、状态覆盖图标之前绘制实体模型
@@ -236,6 +310,18 @@ public abstract class QuestButtonMixin {
             int width,
             int height,
             CallbackInfo callback_info
+    ) {
+        this.quest_enhance$vanilla_draw_reached = true;
+        this.quest_enhance$render_entity_model(graphics, x, y, width, height);
+    }
+
+    @Unique
+    private void quest_enhance$render_entity_model(
+            GuiGraphics graphics,
+            int x,
+            int y,
+            int width,
+            int height
     ) {
         if (this.quest_enhance$has_tag_kill_model()) {
             int model_size = Math.max(1, Math.min(

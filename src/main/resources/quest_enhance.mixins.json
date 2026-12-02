@@ -30,6 +30,7 @@
     "MultilineTextEditorToolbarMixin",
     "ModpackButtonMixin",
     "QuestDescriptionFieldMixin",
+    "PanelMixin",
     "QuestButtonMixin",
     "QuestButtonAccessor",
     "QuestLinkButtonAccessor",

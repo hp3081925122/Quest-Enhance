@@ -163,13 +163,13 @@ public abstract class QuestScreenMixin {
         GuiHelper.drawHollowRect(graphics, box_x, box_y, box_w, box_h, QUEST_ENHANCE_SELECTION_BORDER, false);
     }
 
-    // 按原版任务书的完整背景层绘制当前章节背景，避免画布滚动偏移导致只覆盖局部区域
+    // 按原版任务书的完整背景层绘制当前章节背景，避开其它模组对 BaseScreen.drawBackground 的重定向
     @Inject(
             method = "drawBackground",
             at = @At(
-                    value = "INVOKE",
-                    target = "Ldev/ftb/mods/ftblibrary/ui/BaseScreen;drawBackground(Lnet/minecraft/client/gui/GuiGraphics;Ldev/ftb/mods/ftblibrary/ui/Theme;IIII)V",
-                    shift = At.Shift.AFTER
+                    value = "FIELD",
+                    target = "Ldev/ftb/mods/ftbquests/quest/theme/property/ThemeProperties;WIDGET_BORDER:Ldev/ftb/mods/ftbquests/quest/theme/property/ColorProperty;",
+                    shift = At.Shift.BEFORE
             )
     )
     private void quest_enhance$draw_chapter_background(
