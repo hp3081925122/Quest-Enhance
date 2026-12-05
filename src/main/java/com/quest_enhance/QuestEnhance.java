@@ -1,6 +1,7 @@
 package com.quest_enhance;
 
 import com.quest_enhance.client.config.QuestEnhanceClientConfig;
+import com.quest_enhance.client.description.DescriptionComponentMenu;
 import com.quest_enhance.client.description.QuestDescriptionGif;
 import com.quest_enhance.client.description.QuestDescriptionItemIcon;
 import com.quest_enhance.client.description.QuestDescriptionTable;
@@ -53,6 +54,7 @@ public final class QuestEnhance {
             mod_event_bus.addListener(QuestDescriptionItemIcon::clientSetup);
             mod_event_bus.addListener(QuestDescriptionVideo::clientSetup);
             mod_event_bus.addListener(QuestDescriptionTable::clientSetup);
+            mod_event_bus.addListener(DescriptionComponentMenu::clientSetup);
         }
     }
 

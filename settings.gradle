@@ -13,3 +13,13 @@ plugins {
 }
 
 rootProject.name = 'quest_enhance'
+
+// 开发环境通过 Composite Build 直接链接本地 HPSlib 工程。
+def hpslibDir = file(providers.gradleProperty('hpslibDir').orElse('E:/模组/HPSlib/1211-neoforge-HPSlib').get())
+if (hpslibDir.isDirectory()) {
+    includeBuild(hpslibDir) {
+        dependencySubstitution {
+            substitute(module('org.hp.hpslib:hpslib')).using(project(':'))
+        }
+    }
+}

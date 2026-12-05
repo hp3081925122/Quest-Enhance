@@ -28,7 +28,6 @@
     "AdvancementTaskAccessor",
     "KillTaskAccessor",
     "MultilineTextEditorScreenMixin",
-    "MultilineTextEditorToolbarMixin",
     "ModpackButtonMixin",
     "QuestDescriptionFieldMixin",
     "PanelMixin",

@@ -1,33 +1,24 @@
 package com.quest_enhance.mixin;
 
-import com.google.gson.JsonArray;
-import com.google.gson.JsonParser;
 import com.quest_enhance.QuestEnhance;
 import com.quest_enhance.client.clipboard.WindowsClipboardImage;
-import com.quest_enhance.client.description.MultilineTextEditorAccess;
 import com.quest_enhance.client.description.QuestDescriptionWidthContext;
-import com.mojang.blaze3d.platform.NativeImage;
 import dev.ftb.mods.ftblibrary.config.ConfigCallback;
 import dev.ftb.mods.ftblibrary.config.ListConfig;
 import dev.ftb.mods.ftblibrary.config.StringConfig;
 import dev.ftb.mods.ftblibrary.ui.MultilineTextBox;
-import dev.ftb.mods.ftblibrary.ui.MultilineTextBox.StringExtents;
 import dev.ftb.mods.ftblibrary.ui.input.Key;
 import dev.ftb.mods.ftblibrary.util.client.ImageComponent;
-import dev.ftb.mods.ftbquests.client.FTBQuestsClient;
 import dev.ftb.mods.ftbquests.client.gui.MultilineTextEditorScreen;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.components.Whence;
-import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.network.chat.Component;
-import net.minecraft.network.chat.Component.Serializer;
 import net.minecraft.resources.ResourceLocation;
 import net.neoforged.fml.loading.FMLPaths;
+import org.hp.hpslib.ftbquests.editor.QuestDescriptionEditorAccess;
+import org.hp.hpslib.media.LocalImageAssets;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
-import org.spongepowered.asm.mixin.gen.Invoker;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.ModifyVariable;
@@ -37,89 +28,17 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
-import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
 @Mixin(value = MultilineTextEditorScreen.class, remap = false)
-public abstract class MultilineTextEditorScreenMixin implements MultilineTextEditorAccess {
+public abstract class MultilineTextEditorScreenMixin {
     @Unique
     private int quest_enhance$description_content_width;
 
     @Shadow
     @Final
     private MultilineTextBox textBox;
-
-    // 复用 FTB Quests 原有的行末图片组件插入行为
-    @Invoker("insertAtEndOfLine")
-    @Override
-    public abstract void quest_enhance$insert_at_end_of_line(String text);
-
-    // 只允许快捷组件处理不跨行的选择内容
-    @Override
-    public boolean quest_enhance$has_single_line_selection() {
-        return this.textBox.hasSelection() && !this.textBox.getSelectedText().contains("\n");
-    }
-
-    // 为快捷组件配置页提供当前选择文字
-    @Override
-    public String quest_enhance$get_selected_text() {
-        return this.quest_enhance$has_single_line_selection()
-                ? this.textBox.getSelectedText()
-                : "";
-    }
-
-    // 把原版文字组件安全写入任务描述，并保留选择内容所在行的前后文字
-    @Override
-    public void quest_enhance$insert_component(Component component) {
-        String serialized = Serializer.toJson(component, FTBQuestsClient.holderLookup());
-        if (!this.quest_enhance$has_single_line_selection()) {
-            this.quest_enhance$insert_at_end_of_line("\n" + serialized);
-            return;
-        }
-
-        // 读取当前选择所在的完整物理行
-        String editor_text = this.textBox.getText();
-        StringExtents selection = this.textBox.getSelected();
-        int line_start = editor_text.lastIndexOf('\n', selection.start() - 1) + 1;
-        int next_line = editor_text.indexOf('\n', selection.end());
-        int line_end = next_line < 0 ? editor_text.length() : next_line;
-        String line = editor_text.substring(line_start, line_end);
-
-        // 已是 JSON 的行无法可靠映射原始字符选择，改为追加新行
-        if ((line.startsWith("{") || line.startsWith("["))
-                && (line.endsWith("}") || line.endsWith("]"))) {
-            this.quest_enhance$insert_at_end_of_line("\n" + serialized);
-            return;
-        }
-
-        // 使用组件序列化结果构造数组，避免引号与特殊字符损坏 JSON
-        JsonArray parts = new JsonArray();
-        String before = editor_text.substring(line_start, selection.start());
-        String after = editor_text.substring(selection.end(), line_end);
-        if (!before.isEmpty()) {
-            parts.add(JsonParser.parseString(Serializer.toJson(
-                    Component.literal(before),
-                    FTBQuestsClient.holderLookup()
-            )));
-        }
-        parts.add(JsonParser.parseString(serialized));
-        if (!after.isEmpty()) {
-            parts.add(JsonParser.parseString(Serializer.toJson(
-                    Component.literal(after),
-                    FTBQuestsClient.holderLookup()
-            )));
-        }
-
-        // 按 FTB 编辑器的选择替换方式更新整行并恢复焦点
-        this.textBox.setSelecting(false);
-        this.textBox.seekCursor(Whence.ABSOLUTE, line_start);
-        this.textBox.setSelecting(true);
-        this.textBox.seekCursor(Whence.ABSOLUTE, line_end);
-        this.textBox.insertText(parts.toString());
-        this.textBox.setSelecting(false);
-        this.textBox.setFocused(true);
-    }
 
     // 接收任务节点介绍面板的内容宽度，其他多行编辑器保持原有默认尺寸
     @Inject(method = "<init>", at = @At("RETURN"))
@@ -173,7 +92,6 @@ public abstract class MultilineTextEditorScreenMixin implements MultilineTextEdi
         // 将剪贴板图片保存为可持久化的 PNG 资源
         try {
             // 把图片写入模组自己的配置资源目录
-            Minecraft minecraft = Minecraft.getInstance();
             Path output_directory = FMLPaths.CONFIGDIR.get()
                     .resolve(QuestEnhance.MOD_ID)
                     .resolve("assets")
@@ -188,15 +106,12 @@ public abstract class MultilineTextEditorScreenMixin implements MultilineTextEdi
                 throw new IOException("No PNG writer is available");
             }
 
-            // 动态注册刚保存的纹理，避免粘贴一次就重载整个资源包
+            // 通过 HPSlib 动态注册刚保存的纹理，避免粘贴一次就重载整个资源包
             ResourceLocation resource_location = ResourceLocation.fromNamespaceAndPath(
                     QuestEnhance.MOD_ID,
                     "textures/ftb/" + file_name
             );
-            try (InputStream input_stream = Files.newInputStream(output_path)) {
-                NativeImage native_image = NativeImage.read(input_stream);
-                minecraft.getTextureManager().register(resource_location, new DynamicTexture(native_image));
-            }
+            LocalImageAssets.registerFromFile(resource_location, output_path);
 
             // 按任务介绍区宽度和原图比例计算图片组件尺寸
             int image_width = this.quest_enhance$description_content_width > 0
@@ -207,7 +122,7 @@ public abstract class MultilineTextEditorScreenMixin implements MultilineTextEdi
                     buffered_image.getWidth(),
                     buffered_image.getHeight()
             );
-            this.quest_enhance$insert_at_end_of_line("\n{image:" + resource_location
+            ((QuestDescriptionEditorAccess) (Object) this).hpslib$insertAtEndOfLine("\n{image:" + resource_location
                     + " width:" + image_width + " height:" + image_height + " align:center fit:true}");
             QuestEnhance.LOGGER.info("Pasted clipboard image to {}", output_path);
         } catch (IOException | RuntimeException exception) {

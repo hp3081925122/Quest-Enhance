@@ -56,6 +56,7 @@ configurations {
 }
 
 dependencies {
+    implementation "org.hp.hpslib:hpslib:${hpslib_version}"
     compileOnly("dev.architectury:architectury-neoforge:${architectury_version}") {
         transitive = false
     }
@@ -100,7 +101,8 @@ def generateModMetadata = tasks.register('generateModMetadata', ProcessResources
             mod_version             : mod_version,
             mod_authors             : mod_authors,
             ftb_quests_version      : ftb_quests_version,
-            ftb_quests_min_version  : ftb_quests_min_version
+            ftb_quests_min_version  : ftb_quests_min_version,
+            hpslib_version_range    : hpslib_version_range
     ]
 
     inputs.properties replace_properties
