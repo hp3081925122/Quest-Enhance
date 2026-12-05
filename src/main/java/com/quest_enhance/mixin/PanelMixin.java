@@ -14,8 +14,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 // 从 Panel 外层包裹 QuestPanel.drawOffsetBackground 与 QuestButton.draw，确保不受其它模组 HEAD 取消影响
 @Mixin(value = Panel.class, remap = false)
 public abstract class PanelMixin {
+    // FTB Library 26.1.2 将 Panel.draw 的主绘制体（含 drawOffsetBackground 调用）拆入了 lambda$draw$0 中。
     @Inject(
-            method = "draw",
+            method = "lambda$draw$0",
             at = @At(
                     value = "INVOKE",
                     target = "Ldev/ftb/mods/ftblibrary/client/gui/widget/Panel;drawOffsetBackground(Lnet/minecraft/client/gui/GuiGraphicsExtractor;Ldev/ftb/mods/ftblibrary/client/gui/theme/Theme;IIII)V",
