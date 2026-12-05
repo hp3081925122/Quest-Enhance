@@ -39,6 +39,9 @@ import net.minecraft.network.chat.contents.KeybindContents;
 import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
+import net.minecraftforge.fml.event.lifecycle.FMLClientSetupEvent;
+import org.hp.hpslib.ftbquests.editor.QuestDescriptionEditorAccess;
+import org.hp.hpslib.ftbquests.editor.QuestDescriptionMenuRegistry;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -56,10 +59,32 @@ public final class DescriptionComponentMenu {
     private DescriptionComponentMenu() {
     }
 
-    // 打开统一的描述组件菜单，只补充 FTB 原生工具栏没有的功能
-    public static void open(Panel parent, MultilineTextEditorAccess editor) {
-        // 把交互、媒体和文字组件分组，避免工具栏继续横向增长
-        List<ContextMenuItem> navigation = new ArrayList<>();
+    // 将本模组的描述组件分类注册到 HPSlib 统一工具栏「+ 插入组件」菜单
+    public static void clientSetup(FMLClientSetupEvent event) {
+        event.enqueueWork(() -> {
+            QuestDescriptionMenuRegistry.registerGroupProvider(
+                    QuestDescriptionMenuRegistry.StandardGroup.NAVIGATION,
+                    "quest_enhance:navigation",
+                    100,
+                    DescriptionComponentMenu::collectNavigationItems
+            );
+            QuestDescriptionMenuRegistry.registerGroupProvider(
+                    QuestDescriptionMenuRegistry.StandardGroup.MEDIA,
+                    "quest_enhance:media",
+                    100,
+                    DescriptionComponentMenu::collectMediaItems
+            );
+            QuestDescriptionMenuRegistry.registerGroupProvider(
+                    QuestDescriptionMenuRegistry.StandardGroup.TEXT,
+                    "quest_enhance:text",
+                    100,
+                    DescriptionComponentMenu::collectTextItems
+            );
+        });
+    }
+
+    // 收集导航与交互分组组件
+    private static void collectNavigationItems(Panel parent, QuestDescriptionEditorAccess editor, List<ContextMenuItem> navigation) {
         navigation.addAll(List.of(
                 new ContextMenuItem(
                         Component.translatable("quest_enhance.description_component.web_link"),
@@ -87,9 +112,11 @@ public final class DescriptionComponentMenu {
                         button -> openTextComponentConfig(parent, editor, TextAction.COMMAND)
                 ).setYesNoText(Component.translatable("quest_enhance.description_component.command.warning"))
         ));
+    }
 
-        // 媒体分组提供物品、网络图片和 Quest Enhance 视频能力
-        List<ContextMenuItem> media = new ArrayList<>(List.of(
+    // 收集媒体与物品分组组件
+    private static void collectMediaItems(Panel parent, QuestDescriptionEditorAccess editor, List<ContextMenuItem> media) {
+        media.addAll(List.of(
                 new ContextMenuItem(
                         Component.translatable("quest_enhance.description_component.remote_image"),
                         Icons.GLOBE,
@@ -108,9 +135,9 @@ public final class DescriptionComponentMenu {
         ));
         if (VideoSupport.isAvailable()) {
             media.add(new ContextMenuItem(
-                        Component.translatable("quest_enhance.video.description.add"),
-                        Icons.CAMERA,
-                        button -> openVideoSelector(parent, editor)
+                    Component.translatable("quest_enhance.video.description.add"),
+                    Icons.CAMERA,
+                    button -> openVideoSelector(parent, editor)
             ));
         }
         media.add(new ContextMenuItem(
@@ -118,9 +145,11 @@ public final class DescriptionComponentMenu {
                 Icons.CAMERA,
                 button -> openGifSelector(parent, editor)
         ));
+    }
 
-        // 文字分组生成原版 JSON 组件，保持跨任务文件和语言文件兼容
-        List<ContextMenuItem> text = List.of(
+    // 收集文字组件分组条目
+    private static void collectTextItems(Panel parent, QuestDescriptionEditorAccess editor, List<ContextMenuItem> text) {
+        text.addAll(List.of(
                 new ContextMenuItem(
                         Component.translatable("quest_enhance.description_component.hover_text"),
                         Icons.CHAT,
@@ -141,7 +170,7 @@ public final class DescriptionComponentMenu {
                         Icons.CONTROLLER,
                         button -> KeybindSelectionScreen.open(parent, null, keybind -> {
                             if (keybind != null) {
-                                editor.quest_enhance$insert_component(
+                                editor.hpslib$insertComponent(
                                         Component.translatableWithFallback(keybind, keybind)
                                                 .append(Component.literal(": "))
                                                 .append(Component.keybind(keybind))
@@ -156,7 +185,7 @@ public final class DescriptionComponentMenu {
                                 parent,
                                 "example.key",
                                 false,
-                                markup -> editor.quest_enhance$insert_at_end_of_line("\n" + markup)
+                                markup -> editor.hpslib$insertAtEndOfLine("\n" + markup)
                         )
                 ),
                 new ContextMenuItem(
@@ -165,31 +194,10 @@ public final class DescriptionComponentMenu {
                         button -> QuestDescriptionTable.openConfig(
                                 parent,
                                 QuestDescriptionTable.defaultTable(),
-                                markup -> editor.quest_enhance$insert_at_end_of_line("\n" + markup)
+                                markup -> editor.hpslib$insertAtEndOfLine("\n" + markup)
                         )
                 )
-        );
-
-        // 根菜单只保留原有的描述组件分类入口
-        List<ContextMenuItem> root_items = new ArrayList<>();
-        root_items.addAll(List.of(
-                ContextMenuItem.subMenu(
-                        Component.translatable("quest_enhance.description_component.navigation"),
-                        Icons.GLOBE,
-                        navigation
-                ),
-                ContextMenuItem.subMenu(
-                        Component.translatable("quest_enhance.description_component.media"),
-                        Icons.ART,
-                        media
-                ),
-                ContextMenuItem.subMenu(
-                        Component.translatable("quest_enhance.description_component.text"),
-                        Icons.NOTES,
-                        text
-                )
         ));
-        parent.getGui().openContextMenu(root_items);
     }
 
     // 识别独立的快捷 JSON 组件，并用与插入时相同的配置页编辑原值
@@ -381,10 +389,10 @@ public final class DescriptionComponentMenu {
     // 根据所选类型配置显示文字和动作值，再序列化为原版文字组件
     private static void openTextComponentConfig(
             Panel parent,
-            MultilineTextEditorAccess editor,
+            QuestDescriptionEditorAccess editor,
             TextAction action
     ) {
-        String selected_text = editor.quest_enhance$get_selected_text();
+        String selected_text = editor.hpslib$getSelectedText();
         String display_text = selected_text.isBlank()
                 ? Component.translatable(action.default_text_key).getString()
                 : selected_text;
@@ -403,7 +411,7 @@ public final class DescriptionComponentMenu {
                 display_text,
                 action_value,
                 ChapterCanvasText.DEFAULT_FONT,
-                editor::quest_enhance$insert_component
+                editor::hpslib$insertComponent
         );
     }
 
@@ -575,7 +583,7 @@ public final class DescriptionComponentMenu {
     }
 
     // 先使用 FTB 原生任务选择器选择目标任务
-    private static void selectQuestPage(MultilineTextEditorAccess editor) {
+    private static void selectQuestPage(QuestDescriptionEditorAccess editor) {
         ConfigQuestObject<Quest> quest_config = new ConfigQuestObject<>(QuestObjectType.QUEST);
         new SelectQuestObjectScreen<>(quest_config, accepted -> {
             Quest quest = quest_config.getValue();
@@ -584,12 +592,12 @@ public final class DescriptionComponentMenu {
                 selector.closeGui(true);
             }
             if (accepted && quest != null) {
-                String selected_text = editor.quest_enhance$get_selected_text();
+                String selected_text = editor.hpslib$getSelectedText();
                 openQuestPageConfig(
                         quest,
                         selected_text.isBlank() ? quest.getTitle().getString() : selected_text,
                         1,
-                        editor::quest_enhance$insert_component
+                        editor::hpslib$insertComponent
                 );
             }
         }).openGui();
@@ -641,7 +649,7 @@ public final class DescriptionComponentMenu {
     // 使用 FTB Library 原生物品列表选择展示图标或悬停物品
     private static void selectItem(
             Panel parent,
-            MultilineTextEditorAccess editor,
+            QuestDescriptionEditorAccess editor,
             boolean hover
     ) {
         ItemStackConfig item_config = new ItemStackConfig(1L);
@@ -661,7 +669,7 @@ public final class DescriptionComponentMenu {
     // 配置物品图标尺寸、对齐方式和可选悬停文字
     private static void openItemIconConfig(
             Panel parent,
-            MultilineTextEditorAccess editor,
+            QuestDescriptionEditorAccess editor,
             ItemStack selected_stack
     ) {
         // 使用 Base64 编码保存完整 NBT、耐久和数量，彻底避免花括号嵌套导致 FTB 解析报 Invalid formatting
@@ -675,7 +683,7 @@ public final class DescriptionComponentMenu {
                 ImageAlign.CENTER,
                 false,
                 selected_stack.getHoverName().getString(),
-                markup -> editor.quest_enhance$insert_at_end_of_line("\n" + markup)
+                markup -> editor.hpslib$insertAtEndOfLine("\n" + markup)
         );
     }
 
@@ -757,15 +765,15 @@ public final class DescriptionComponentMenu {
     // 配置物品 tooltip 前方显示的可点击文字
     private static void openItemHoverConfig(
             Panel parent,
-            MultilineTextEditorAccess editor,
+            QuestDescriptionEditorAccess editor,
             ItemStack selected_stack
     ) {
-        String selected_text = editor.quest_enhance$get_selected_text();
+        String selected_text = editor.hpslib$getSelectedText();
         openItemHoverConfig(
                 parent,
                 selected_stack,
                 selected_text.isBlank() ? selected_stack.getHoverName().getString() : selected_text,
-                editor::quest_enhance$insert_component
+                editor::hpslib$insertComponent
         );
     }
 
@@ -805,7 +813,7 @@ public final class DescriptionComponentMenu {
     }
 
     // 配置由 FTB URLImageIcon 加载的网络图片
-    private static void openRemoteImageConfig(Panel parent, MultilineTextEditorAccess editor) {
+    private static void openRemoteImageConfig(Panel parent, QuestDescriptionEditorAccess editor) {
         openRemoteImageConfig(
                 parent,
                 "https://example.com/image.png",
@@ -814,7 +822,7 @@ public final class DescriptionComponentMenu {
                 ImageAlign.CENTER,
                 true,
                 "",
-                markup -> editor.quest_enhance$insert_at_end_of_line("\n" + markup)
+                markup -> editor.hpslib$insertAtEndOfLine("\n" + markup)
         );
     }
 
@@ -953,7 +961,7 @@ public final class DescriptionComponentMenu {
     }
 
     // 打开 Quest Enhance 已有的视频选择与显示文字配置流程
-    private static void openVideoSelector(Panel parent, MultilineTextEditorAccess editor) {
+    private static void openVideoSelector(Panel parent, QuestDescriptionEditorAccess editor) {
         VideoSelectionScreen.open(parent, "", false, video_path -> {
             if (!video_path.isBlank()) {
                 DescriptionVideoConfigScreen.open(parent, editor, video_path);
@@ -962,9 +970,9 @@ public final class DescriptionComponentMenu {
     }
 
     // 打开资源包 GIF 选择器并插入动态图片标记
-    private static void openGifSelector(Panel parent, MultilineTextEditorAccess editor) {
+    private static void openGifSelector(Panel parent, QuestDescriptionEditorAccess editor) {
         GifSelectionScreen.open(parent, null, resource_location ->
-                editor.quest_enhance$insert_at_end_of_line(
+                editor.hpslib$insertAtEndOfLine(
                         "\n" + QuestDescriptionGif.createMarkup(resource_location)
                 )
         );

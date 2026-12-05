@@ -32,6 +32,13 @@ ordering = "AFTER"
 side = "BOTH"
 
 [[dependencies."${mod_id}"]]
+modId = "hpslib"
+mandatory = true
+versionRange = "${hpslib_version_range}"
+ordering = "AFTER"
+side = "BOTH"
+
+[[dependencies."${mod_id}"]]
 modId = "ponderer"
 mandatory = false
 versionRange = "[1,)"

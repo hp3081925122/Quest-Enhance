@@ -2,6 +2,7 @@ package com.quest_enhance.client;
 
 import com.quest_enhance.QuestEnhance;
 import com.quest_enhance.client.config.QuestEnhanceClientConfig;
+import com.quest_enhance.client.description.DescriptionComponentMenu;
 import com.quest_enhance.client.description.QuestDescriptionGif;
 import com.quest_enhance.client.description.QuestDescriptionItemIcon;
 import com.quest_enhance.client.description.QuestDescriptionTable;
@@ -37,6 +38,7 @@ public final class QuestEnhanceClient {
         loading_context.getModEventBus().addListener(QuestDescriptionItemIcon::clientSetup);
         loading_context.getModEventBus().addListener(QuestDescriptionVideo::clientSetup);
         loading_context.getModEventBus().addListener(QuestDescriptionTable::clientSetup);
+        loading_context.getModEventBus().addListener(DescriptionComponentMenu::clientSetup);
     }
 
     // 将配置目录中的图片和视频作为必选客户端资源包加载。

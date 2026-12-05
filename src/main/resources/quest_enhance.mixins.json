@@ -27,7 +27,6 @@
     "ImageResourceConfigMixin",
     "AdvancementTaskAccessor",
     "MultilineTextEditorScreenMixin",
-    "MultilineTextEditorToolbarMixin",
     "ModpackButtonMixin",
     "QuestDescriptionFieldMixin",
     "PanelMixin",
