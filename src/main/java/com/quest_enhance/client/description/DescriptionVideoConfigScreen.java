@@ -4,6 +4,7 @@ import dev.ftb.mods.ftblibrary.client.config.EditableConfigGroup;
 import dev.ftb.mods.ftblibrary.client.config.gui.EditConfigScreen;
 import dev.ftb.mods.ftblibrary.client.gui.widget.Panel;
 import net.minecraft.network.chat.Component;
+import org.hp.hpslib.ftbquests.editor.QuestDescriptionEditorAccess;
 
 import java.nio.file.Path;
 import java.util.regex.Pattern;
@@ -15,7 +16,7 @@ public final class DescriptionVideoConfigScreen {
     // 选择视频后让制作者修改任务描述中显示的播放文字
     public static void open(
             Panel parent_panel,
-            MultilineTextEditorAccess editor,
+            QuestDescriptionEditorAccess editor,
             String video_path
     ) {
         String file_name = Path.of(video_path).getFileName().toString();
@@ -26,7 +27,7 @@ public final class DescriptionVideoConfigScreen {
         // 确认时插入带自定义文字的视频标记，取消时只返回描述编辑器
         EditableConfigGroup group = new EditableConfigGroup("quest_enhance", accepted -> {
             if (accepted) {
-                editor.quest_enhance$insert_at_end_of_line(
+                editor.hpslib$insertAtEndOfLine(
                         "\n" + QuestDescriptionVideo.createMarkup(video_path, display_text[0])
                 );
             }

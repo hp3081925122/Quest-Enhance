@@ -28,7 +28,6 @@
     "ImageResourceConfigMixin",
     "KillTaskAccessor",
     "MultilineTextEditorScreenMixin",
-    "MultilineTextEditorToolbarMixin",
     "QuestDescriptionFieldMixin",
     "PanelMixin",
     "QuestButtonMixin",
