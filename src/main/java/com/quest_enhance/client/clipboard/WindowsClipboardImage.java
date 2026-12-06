@@ -8,6 +8,7 @@ import com.sun.jna.platform.win32.BaseTSD;
 import com.sun.jna.platform.win32.WinUser;
 import com.sun.jna.win32.StdCallLibrary;
 import com.sun.jna.win32.W32APIOptions;
+import org.jetbrains.annotations.Nullable;
 
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
@@ -15,9 +16,21 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 
 public final class WindowsClipboardImage {
     private static final int MAX_CLIPBOARD_IMAGE_BYTES = 256 * 1024 * 1024;
+    private static final int MAX_DROP_IMAGE_COUNT = 256;
+    private static final int CF_HDROP = 15;
+    private static final int DROPFILES_HEADER_SIZE = 20;
     private static final int BI_RGB = 0;
     private static final int BI_BITFIELDS = 3;
     private static final int BI_ALPHABITFIELDS = 6;
@@ -25,20 +38,98 @@ public final class WindowsClipboardImage {
     private static final int DEFAULT_GREEN_MASK = 0x0000FF00;
     private static final int DEFAULT_BLUE_MASK = 0x000000FF;
     private static final int DEFAULT_ALPHA_MASK = 0xFF000000;
+    private static final Set<String> SUPPORTED_FILE_EXTENSIONS = Set.of(".png", ".jpg", ".jpeg", ".bmp", ".gif");
 
     private static volatile int png_format_id = -1;
     private static volatile int image_png_format_id = -1;
+    private static volatile int gif_format_id = -1;
+    private static volatile int image_gif_format_id = -1;
 
     private WindowsClipboardImage() {
     }
 
-    // 从 Windows 原生剪贴板读取图片并优先保留透明通道
-    public static BufferedImage read() throws IOException {
-        if (!Platform.isWindows()) {
-            throw new IOException("Native clipboard image reading is only available on Windows");
+    // 剪贴板读取出的单张图片项，区分静态位图与原始 GIF 动图字节流
+    public record ClipboardImageItem(
+            @Nullable BufferedImage static_image,
+            @Nullable byte[] gif_bytes,
+            @Nullable String source_name
+    ) {
+        public static ClipboardImageItem staticImage(BufferedImage image, @Nullable String source_name) {
+            return new ClipboardImageItem(image, null, source_name);
         }
 
-        // 按透明通道保真度从高到低依次尝试：PNG -> image/png -> CF_DIBV5 -> CF_DIB
+        public static ClipboardImageItem gif(byte[] bytes, @Nullable String source_name) {
+            return new ClipboardImageItem(null, bytes, source_name);
+        }
+
+        public boolean isGif() {
+            return this.gif_bytes != null && this.gif_bytes.length > 0;
+        }
+
+        public boolean isStaticImage() {
+            return this.static_image != null;
+        }
+    }
+
+    // 兼容既有单图读取入口：返回第一张静态图片（若仅含 GIF 则返回首帧静态图）
+    public static @Nullable BufferedImage read() throws IOException {
+        List<ClipboardImageItem> items = readAll();
+        if (items.isEmpty()) {
+            return null;
+        }
+        ClipboardImageItem first = items.get(0);
+        if (first.isStaticImage()) {
+            return first.static_image();
+        }
+        if (first.isGif()) {
+            return ImageIO.read(new ByteArrayInputStream(first.gif_bytes()));
+        }
+        return null;
+    }
+
+    // 从 Windows 原生剪贴板按顺序读取全部图片，优先解析 CF_HDROP 本地图片/GIF 文件，再回退剪贴板图像流
+    public static List<ClipboardImageItem> readAll() throws IOException {
+        if (!Platform.isWindows()) {
+            QuestEnhance.LOGGER.debug("Native clipboard image reading is only available on Windows");
+            return List.of();
+        }
+
+        // 1. 优先读取资源管理器等复制的本地文件列表（保留多选顺序与原始 GIF 动图字节）
+        if (User32Clipboard.INSTANCE.IsClipboardFormatAvailable(CF_HDROP)) {
+            List<ClipboardImageItem> dropped_images = readDropImages();
+            if (!dropped_images.isEmpty()) {
+                return dropped_images;
+            }
+        }
+
+        // 2. 尝试读取部分程序直接写入剪贴板的原始 GIF 字节流
+        int[] gif_formats = new int[]{getGifFormatId(), getImageGifFormatId()};
+        String[] gif_names = new String[]{"GIF", "image/gif"};
+        for (int index = 0; index < gif_formats.length; index++) {
+            int format = gif_formats[index];
+            if (format <= 0 || !User32Clipboard.INSTANCE.IsClipboardFormatAvailable(format)) {
+                continue;
+            }
+            try {
+                byte[] clipboard_bytes = readClipboardBytes(format);
+                if (isGifBytes(clipboard_bytes)) {
+                    QuestEnhance.LOGGER.debug(
+                            "Decoded Windows clipboard GIF: format={}, bytes={}",
+                            gif_names[index],
+                            clipboard_bytes.length
+                    );
+                    return List.of(ClipboardImageItem.gif(clipboard_bytes, null));
+                }
+            } catch (IOException | RuntimeException exception) {
+                QuestEnhance.LOGGER.debug(
+                        "Failed to read Windows clipboard GIF format {}, trying fallback format",
+                        gif_names[index],
+                        exception
+                );
+            }
+        }
+
+        // 3. 按透明通道保真度从高到低依次尝试：PNG -> image/png -> CF_DIBV5 -> CF_DIB
         int[] candidate_formats = new int[]{
                 getPngFormatId(),
                 getImagePngFormatId(),
@@ -78,7 +169,7 @@ public final class WindowsClipboardImage {
                             decoded.getColorModel().hasAlpha(),
                             clipboard_bytes.length
                     );
-                    return decoded;
+                    return List.of(ClipboardImageItem.staticImage(decoded, null));
                 }
                 QuestEnhance.LOGGER.debug(
                         "Clipboard format {} returned null image, trying fallback format",
@@ -97,12 +188,189 @@ public final class WindowsClipboardImage {
         }
 
         if (!found_supported_format) {
-            return null;
+            return List.of();
         }
         if (last_error != null) {
             throw last_error;
         }
         throw new IOException("Unable to decode any supported Windows clipboard image format");
+    }
+
+    // 读取 CF_HDROP 文件列表中的全部受支持本地图片与 GIF，并保持原始选择顺序
+    private static List<ClipboardImageItem> readDropImages() {
+        byte[] drop_bytes;
+        try {
+            drop_bytes = readClipboardBytes(CF_HDROP);
+        } catch (IOException | RuntimeException exception) {
+            QuestEnhance.LOGGER.debug("Failed to read CF_HDROP clipboard payload", exception);
+            return List.of();
+        }
+        if (drop_bytes == null || drop_bytes.length < DROPFILES_HEADER_SIZE) {
+            return List.of();
+        }
+
+        List<Path> paths = decodeDropFiles(drop_bytes);
+        if (paths.isEmpty()) {
+            return List.of();
+        }
+
+        List<ClipboardImageItem> results = new ArrayList<>();
+        int gif_count = 0;
+        int static_count = 0;
+        for (Path path : paths) {
+            if (results.size() >= MAX_DROP_IMAGE_COUNT) {
+                QuestEnhance.LOGGER.warn(
+                        "Clipboard CF_HDROP contained more than {} valid images; truncating remaining files",
+                        MAX_DROP_IMAGE_COUNT
+                );
+                break;
+            }
+            ClipboardImageItem item = readLocalImageFile(path);
+            if (item != null) {
+                results.add(item);
+                if (item.isGif()) {
+                    gif_count++;
+                } else {
+                    static_count++;
+                }
+            }
+        }
+        if (!results.isEmpty()) {
+            QuestEnhance.LOGGER.info(
+                    "Loaded {} image(s) from Windows CF_HDROP clipboard ({} gif, {} static, totalPaths={})",
+                    results.size(),
+                    gif_count,
+                    static_count,
+                    paths.size()
+            );
+        }
+        return results;
+    }
+
+    // 读取单个本地图片文件：GIF 保留原始字节以支持动图，静态图解码为 BufferedImage
+    private static @Nullable ClipboardImageItem readLocalImageFile(Path file_path) {
+        if (file_path == null || file_path.getFileName() == null || !Files.isRegularFile(file_path)) {
+            return null;
+        }
+        String file_name = file_path.getFileName().toString();
+        if (!hasSupportedImageExtension(file_name)) {
+            QuestEnhance.LOGGER.debug("Skipping non-image or unsupported file in CF_HDROP: {}", file_path);
+            return null;
+        }
+
+        try {
+            long file_size = Files.size(file_path);
+            if (file_size <= 0L || file_size > MAX_CLIPBOARD_IMAGE_BYTES) {
+                QuestEnhance.LOGGER.warn("Skipping clipboard image file with invalid size ({} bytes): {}", file_size, file_path);
+                return null;
+            }
+
+            byte[] raw_bytes = Files.readAllBytes(file_path);
+            if (isGifBytes(raw_bytes)) {
+                return ClipboardImageItem.gif(raw_bytes, file_name);
+            }
+
+            BufferedImage decoded = ImageIO.read(new ByteArrayInputStream(raw_bytes));
+            if (decoded == null || decoded.getWidth() <= 0 || decoded.getHeight() <= 0) {
+                QuestEnhance.LOGGER.warn("ImageIO could not decode local clipboard image file: {}", file_path);
+                return null;
+            }
+            return ClipboardImageItem.staticImage(decoded, file_name);
+        } catch (IOException | RuntimeException exception) {
+            QuestEnhance.LOGGER.warn("Failed to read local clipboard image file {}", file_path, exception);
+            return null;
+        }
+    }
+
+    // 解析 Windows DROPFILES 结构体（支持 Unicode UTF-16LE 与 ANSI 双空字符结尾列表）
+    static List<Path> decodeDropFiles(byte[] drop_data) {
+        if (drop_data == null || drop_data.length < DROPFILES_HEADER_SIZE) {
+            return List.of();
+        }
+        ByteBuffer buffer = ByteBuffer.wrap(drop_data).order(ByteOrder.LITTLE_ENDIAN);
+        int files_offset = buffer.getInt(0);
+        boolean is_wide = buffer.getInt(16) != 0;
+        if (files_offset < DROPFILES_HEADER_SIZE || files_offset >= drop_data.length) {
+            return List.of();
+        }
+
+        List<Path> paths = new ArrayList<>();
+        if (is_wide) {
+            StringBuilder current = new StringBuilder();
+            for (int pos = files_offset; pos + 1 < drop_data.length; pos += 2) {
+                char ch = (char) ((drop_data[pos] & 0xFF) | ((drop_data[pos + 1] & 0xFF) << 8));
+                if (ch == '\0') {
+                    if (current.isEmpty()) {
+                        break;
+                    }
+                    addDecodedPath(paths, current.toString());
+                    current.setLength(0);
+                } else {
+                    current.append(ch);
+                }
+            }
+            if (!current.isEmpty()) {
+                addDecodedPath(paths, current.toString());
+            }
+        } else {
+            Charset native_charset = resolveNativeCharset();
+            int start = files_offset;
+            boolean terminated = false;
+            for (int pos = files_offset; pos < drop_data.length; pos++) {
+                if (drop_data[pos] == 0) {
+                    if (pos == start) {
+                        terminated = true;
+                        break;
+                    }
+                    addDecodedPath(paths, new String(drop_data, start, pos - start, native_charset));
+                    start = pos + 1;
+                }
+            }
+            if (!terminated && start < drop_data.length) {
+                addDecodedPath(paths, new String(drop_data, start, drop_data.length - start, native_charset));
+            }
+        }
+        return paths;
+    }
+
+    private static void addDecodedPath(List<Path> paths, String raw_path) {
+        if (raw_path == null || raw_path.isBlank()) {
+            return;
+        }
+        try {
+            paths.add(Path.of(raw_path));
+        } catch (InvalidPathException exception) {
+            QuestEnhance.LOGGER.debug("Ignoring invalid path from CF_HDROP: {}", raw_path);
+        }
+    }
+
+    private static Charset resolveNativeCharset() {
+        String native_encoding = System.getProperty("native.encoding");
+        if (native_encoding != null && !native_encoding.isBlank()) {
+            try {
+                return Charset.forName(native_encoding);
+            } catch (RuntimeException ignored) {
+            }
+        }
+        Charset fallback = Charset.defaultCharset();
+        return fallback != null ? fallback : StandardCharsets.UTF_8;
+    }
+
+    private static boolean hasSupportedImageExtension(String file_name) {
+        String lower = file_name.toLowerCase(Locale.ROOT);
+        for (String extension : SUPPORTED_FILE_EXTENSIONS) {
+            if (lower.endsWith(extension)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // 检查字节流头部是否为合法 GIF87a / GIF89a 魔数
+    static boolean isGifBytes(@Nullable byte[] bytes) {
+        return bytes != null && bytes.length >= 6
+                && bytes[0] == 'G' && bytes[1] == 'I' && bytes[2] == 'F'
+                && bytes[3] == '8' && (bytes[4] == '7' || bytes[4] == '9') && bytes[5] == 'a';
     }
 
     // 读取指定剪贴板格式的原始全局内存字节并立即释放剪贴板锁
@@ -361,6 +629,26 @@ public final class WindowsClipboardImage {
         if (cached < 0) {
             cached = User32Clipboard.INSTANCE.RegisterClipboardFormat("image/png");
             image_png_format_id = cached;
+        }
+        return cached;
+    }
+
+    // 惰性查询 Windows 剪贴板注册格式 GIF
+    private static int getGifFormatId() {
+        int cached = gif_format_id;
+        if (cached < 0) {
+            cached = User32Clipboard.INSTANCE.RegisterClipboardFormat("GIF");
+            gif_format_id = cached;
+        }
+        return cached;
+    }
+
+    // 惰性查询 Windows 剪贴板注册格式 image/gif
+    private static int getImageGifFormatId() {
+        int cached = image_gif_format_id;
+        if (cached < 0) {
+            cached = User32Clipboard.INSTANCE.RegisterClipboardFormat("image/gif");
+            image_gif_format_id = cached;
         }
         return cached;
     }

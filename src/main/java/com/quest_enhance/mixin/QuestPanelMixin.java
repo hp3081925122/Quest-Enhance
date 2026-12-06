@@ -264,19 +264,21 @@ public abstract class QuestPanelMixin implements QuestPanelDrawHook {
             context_menu.add(insert_index++, image_item);
         }
 
-        // 将 Windows 剪贴板中的图片直接放到当前鼠标所在画布位置
+        // 将 Windows 剪贴板中的全部图片（含多选本地图片与 GIF）按顺序放到当前鼠标所在画布位置
         context_menu.add(insert_index++, new ContextMenuItem(
                 Component.translatable("quest_enhance.chapter_clipboard_image"),
                 Icons.CAMERA,
                 button -> {
-                    ChapterImage image = ChapterClipboardImage.paste(
+                    List<ChapterImage> images = ChapterClipboardImage.pasteAll(
                             chapter,
                             x,
                             y,
                             this.questScreen.getQuestButtonSize()
                     );
-                    if (image != null) {
-                        NetworkManager.sendToServer(CreateObjectMessage.requestCreation(image));
+                    if (!images.isEmpty()) {
+                        for (ChapterImage image : images) {
+                            NetworkManager.sendToServer(CreateObjectMessage.requestCreation(image));
+                        }
                         this.questScreen.refreshQuestPanel();
                     }
             }

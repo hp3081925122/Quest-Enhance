@@ -350,19 +350,21 @@ public abstract class QuestScreenMixin {
             return;
         }
 
-        // 仅在剪贴板确实含图片时截获 Ctrl+V，其余情况继续交给 FTB 原生粘贴处理
+        // 仅在剪贴板确实含图片时截获 Ctrl+V，按顺序粘贴全部图片；其余情况继续交给 FTB 原生粘贴处理
         Pair<Double, Double> target = accessor.quest_enhance$invoke_get_snapped_xy();
-        ChapterImage image = ChapterClipboardImage.paste(
+        List<ChapterImage> images = ChapterClipboardImage.pasteAll(
                 chapter,
                 target.getFirst(),
                 target.getSecond(),
                 ((QuestScreen) (Object) this).getQuestButtonSize()
         );
-        if (image == null) {
+        if (images.isEmpty()) {
             return;
         }
 
-        NetworkManager.sendToServer(CreateObjectMessage.requestCreation(image));
+        for (ChapterImage image : images) {
+            NetworkManager.sendToServer(CreateObjectMessage.requestCreation(image));
+        }
         ((QuestScreen) (Object) this).refreshQuestPanel();
         callback_info.setReturnValue(true);
     }

@@ -1,6 +1,7 @@
 package com.quest_enhance.client.command;
 
 import com.quest_enhance.QuestEnhance;
+import com.quest_enhance.client.canvas.ChapterCanvasGif;
 import com.mojang.brigadier.context.CommandContext;
 import net.minecraft.client.Minecraft;
 import net.minecraft.commands.CommandSourceStack;
@@ -12,6 +13,7 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.fml.loading.FMLPaths;
 import net.neoforged.neoforge.client.event.RegisterClientCommandsEvent;
+import org.hp.hpslib.media.LocalImageAssets;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -28,11 +30,11 @@ import java.util.stream.Stream;
 
 @EventBusSubscriber(modid = QuestEnhance.MOD_ID, value = Dist.CLIENT)
 public final class CleanupImagesCommand {
-    private static final Pattern GENERATED_IMAGE_PATTERN = Pattern.compile("clipboard_[0-9]+\\.png");
+    private static final Pattern GENERATED_IMAGE_PATTERN = Pattern.compile("clipboard_[0-9]+(?:_[0-9]+)?\\.(?:png|gif)");
     private static final Pattern IMAGE_REFERENCE_PATTERN = Pattern.compile(
-            "quest_enhance:textures/ftb/(clipboard_[0-9]+\\.png)"
+            "quest_enhance:textures/ftb/(clipboard_[0-9]+(?:_[0-9]+)?\\.(?:png|gif))"
     );
-    private static final Set<String> TEXT_FILE_EXTENSIONS = Set.of("snbt", "json", "txt", "toml");
+    private static final Set<String> TEXT_FILE_EXTENSIONS = Set.of("snbt", "json", "json5", "txt", "toml");
 
     private CleanupImagesCommand() {
     }
@@ -155,10 +157,16 @@ public final class CleanupImagesCommand {
             try {
                 long image_size = Files.size(image_path);
                 Files.delete(image_path);
-                minecraft.getTextureManager().release(ResourceLocation.fromNamespaceAndPath(
+                ResourceLocation resource_location = ResourceLocation.fromNamespaceAndPath(
                         QuestEnhance.MOD_ID,
                         "textures/ftb/" + file_name
-                ));
+                );
+                if (file_name.toLowerCase(Locale.ROOT).endsWith(".gif")) {
+                    ChapterCanvasGif.invalidateGif(resource_location);
+                } else {
+                    LocalImageAssets.invalidate(resource_location);
+                    minecraft.getTextureManager().release(resource_location);
+                }
                 deleted_count++;
                 released_bytes += image_size;
             } catch (IOException | RuntimeException exception) {
