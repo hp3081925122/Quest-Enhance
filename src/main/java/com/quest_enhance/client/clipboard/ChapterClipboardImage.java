@@ -1,85 +1,165 @@
 package com.quest_enhance.client.clipboard;
 
-import com.mojang.blaze3d.platform.NativeImage;
 import com.quest_enhance.QuestEnhance;
+import com.quest_enhance.client.canvas.ChapterCanvasGif;
 import com.quest_enhance.mixin.ChapterImageAccessor;
 import dev.ftb.mods.ftblibrary.icon.Icon;
 import dev.ftb.mods.ftbquests.quest.Chapter;
 import dev.ftb.mods.ftbquests.quest.ChapterImage;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.resources.Identifier;
 import net.neoforged.fml.loading.FMLPaths;
+import org.hp.hpslib.media.AnimatedGifCache;
+import org.hp.hpslib.media.LocalImageAssets;
 
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
-import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 
 public final class ChapterClipboardImage {
     private static final double MAXIMUM_SIZE = 8.0D;
     private static final double MINIMUM_SIZE = 0.25D;
+    private static final double HORIZONTAL_GAP = 0.5D;
+
+    private static long last_timestamp = 0L;
+    private static int timestamp_sequence = 0;
 
     private ChapterClipboardImage() {
     }
 
-    // 读取系统剪贴板并创建可保存到章节画布的图片对象
+    // 生成单调递增且同毫秒不冲突的剪贴板资源文件名（支持 png 与 gif）
+    public static synchronized String nextFileName(String extension) {
+        long now = System.currentTimeMillis();
+        if (now <= last_timestamp) {
+            timestamp_sequence++;
+        } else {
+            last_timestamp = now;
+            timestamp_sequence = 0;
+        }
+        return timestamp_sequence == 0
+                ? "clipboard_" + last_timestamp + "." + extension
+                : "clipboard_" + last_timestamp + "_" + timestamp_sequence + "." + extension;
+    }
+
+    // 兼容单图调用入口：返回粘贴结果中的首张画布图片
     public static ChapterImage paste(Chapter chapter, double x, double y, double quest_button_size) {
-        BufferedImage buffered_image;
+        List<ChapterImage> pasted = pasteAll(chapter, x, y, quest_button_size);
+        return pasted.isEmpty() ? null : pasted.get(0);
+    }
+
+    // 读取系统剪贴板全部图片（支持位图、多选本地静态图与 GIF 动图），按顺序从左到右不重叠摆放到章节画布
+    public static List<ChapterImage> pasteAll(Chapter chapter, double x, double y, double quest_button_size) {
+        List<WindowsClipboardImage.ClipboardImageItem> items;
         try {
-            buffered_image = WindowsClipboardImage.read();
-            if (buffered_image == null) {
-                return null;
+            items = WindowsClipboardImage.readAll();
+            if (items.isEmpty()) {
+                return List.of();
             }
         } catch (IOException | RuntimeException exception) {
-            QuestEnhance.LOGGER.error("Failed to read a clipboard image for the chapter canvas", exception);
-            return null;
+            QuestEnhance.LOGGER.error("Failed to read clipboard images for the chapter canvas", exception);
+            return List.of();
         }
 
-        // 将图片持久化到现有剪贴板资源目录，并立即注册动态纹理
+        Path output_directory = FMLPaths.CONFIGDIR.get()
+                .resolve(QuestEnhance.MOD_ID)
+                .resolve("assets")
+                .resolve(QuestEnhance.MOD_ID)
+                .resolve("textures")
+                .resolve("ftb");
         try {
-            Minecraft minecraft = Minecraft.getInstance();
-            Path output_directory = FMLPaths.CONFIGDIR.get()
-                    .resolve(QuestEnhance.MOD_ID)
-                    .resolve("assets")
-                    .resolve(QuestEnhance.MOD_ID)
-                    .resolve("textures")
-                    .resolve("ftb");
             Files.createDirectories(output_directory);
-
-            String file_name = "clipboard_" + System.currentTimeMillis() + ".png";
-            Path output_path = output_directory.resolve(file_name);
-            if (!ImageIO.write(buffered_image, "png", output_path.toFile())) {
-                throw new IOException("No PNG writer is available");
-            }
-
-            Identifier resource_location = Identifier.fromNamespaceAndPath(
-                    QuestEnhance.MOD_ID,
-                    "textures/ftb/" + file_name
-            );
-            try (InputStream input_stream = Files.newInputStream(output_path)) {
-                NativeImage native_image = NativeImage.read(input_stream);
-                minecraft.getTextureManager().register(resource_location, new DynamicTexture(resource_location::toString, native_image));
-            }
-
-            // 按原图比例换算画布尺寸，并限制最长边以避免截图占满画布
-            double safe_button_size = Math.max(1.0D, quest_button_size);
-            double width = buffered_image.getWidth() / safe_button_size;
-            double height = buffered_image.getHeight() / safe_button_size;
-            double scale = Math.min(1.0D, MAXIMUM_SIZE / Math.max(width, height));
-            ChapterImage image = new ChapterImage(0L, chapter)
-                    .setPosition(x, y)
-                    .setImage(Icon.getIcon(resource_location));
-            ChapterImageAccessor accessor = (ChapterImageAccessor) (Object) image;
-            accessor.quest_enhance$set_width(Math.max(MINIMUM_SIZE, width * scale));
-            accessor.quest_enhance$set_height(Math.max(MINIMUM_SIZE, height * scale));
-            QuestEnhance.LOGGER.info("Pasted clipboard image to chapter canvas: {}", output_path);
-            return image;
         } catch (IOException | RuntimeException exception) {
-            QuestEnhance.LOGGER.error("Failed to paste a clipboard image to the chapter canvas", exception);
-            return null;
+            QuestEnhance.LOGGER.error("Failed to prepare clipboard image directory {}", output_directory, exception);
+            return List.of();
         }
+
+        double safe_button_size = Math.max(1.0D, quest_button_size);
+        List<ChapterImage> results = new ArrayList<>(items.size());
+        double previous_right_edge = Double.NaN;
+
+        for (WindowsClipboardImage.ClipboardImageItem item : items) {
+            try {
+                ChapterImage created;
+                double placed_width;
+                if (item.isGif()) {
+                    String file_name = nextFileName("gif");
+                    Path output_path = output_directory.resolve(file_name);
+                    Files.write(output_path, item.gif_bytes());
+
+                    Identifier resource_location = Identifier.fromNamespaceAndPath(
+                            QuestEnhance.MOD_ID,
+                            "textures/ftb/" + file_name
+                    );
+                    AnimatedGifCache.DecodedGif decoded = ChapterCanvasGif.registerLocalGif(resource_location, item.gif_bytes());
+                    double[] size = computeCanvasSize(
+                            decoded.isReady() ? decoded.width() : 128,
+                            decoded.isReady() ? decoded.height() : 128,
+                            safe_button_size
+                    );
+                    placed_width = size[0];
+                    double center_x = Double.isNaN(previous_right_edge)
+                            ? x
+                            : previous_right_edge + HORIZONTAL_GAP + placed_width / 2.0D;
+                    created = ChapterCanvasGif.create(chapter, resource_location, center_x, y, size[0], size[1]);
+                    previous_right_edge = center_x + placed_width / 2.0D;
+                    QuestEnhance.LOGGER.info("Pasted clipboard GIF to chapter canvas: {}", output_path);
+                } else if (item.isStaticImage()) {
+                    BufferedImage buffered_image = item.static_image();
+                    String file_name = nextFileName("png");
+                    Path output_path = output_directory.resolve(file_name);
+                    if (!ImageIO.write(buffered_image, "png", output_path.toFile())) {
+                        throw new IOException("No PNG writer is available");
+                    }
+
+                    Identifier resource_location = Identifier.fromNamespaceAndPath(
+                            QuestEnhance.MOD_ID,
+                            "textures/ftb/" + file_name
+                    );
+                    LocalImageAssets.registerFromFile(resource_location, output_path);
+
+                    double[] size = computeCanvasSize(
+                            buffered_image.getWidth(),
+                            buffered_image.getHeight(),
+                            safe_button_size
+                    );
+                    placed_width = size[0];
+                    double center_x = Double.isNaN(previous_right_edge)
+                            ? x
+                            : previous_right_edge + HORIZONTAL_GAP + placed_width / 2.0D;
+                    created = new ChapterImage(0L, chapter)
+                            .setPosition(center_x, y)
+                            .setImage(Icon.getIcon(resource_location));
+                    ChapterImageAccessor accessor = (ChapterImageAccessor) (Object) created;
+                    accessor.quest_enhance$set_width(size[0]);
+                    accessor.quest_enhance$set_height(size[1]);
+                    previous_right_edge = center_x + placed_width / 2.0D;
+                    QuestEnhance.LOGGER.info("Pasted clipboard image to chapter canvas: {}", output_path);
+                } else {
+                    continue;
+                }
+                results.add(created);
+            } catch (IOException | RuntimeException exception) {
+                QuestEnhance.LOGGER.error(
+                        "Failed to paste clipboard image item '{}' to the chapter canvas",
+                        item.source_name(),
+                        exception
+                );
+            }
+        }
+        return results;
+    }
+
+    // 按原图比例换算画布尺寸，并限制最长边以避免大图占满画布
+    private static double[] computeCanvasSize(int pixel_width, int pixel_height, double safe_button_size) {
+        double width = Math.max(1, pixel_width) / safe_button_size;
+        double height = Math.max(1, pixel_height) / safe_button_size;
+        double scale = Math.min(1.0D, MAXIMUM_SIZE / Math.max(width, height));
+        return new double[]{
+                Math.max(MINIMUM_SIZE, width * scale),
+                Math.max(MINIMUM_SIZE, height * scale)
+        };
     }
 }
