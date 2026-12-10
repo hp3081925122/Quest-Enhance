@@ -31,6 +31,9 @@ neoForge {
     runs {
         client {
             client()
+            if (project.hasProperty('selfmcp_window')) {
+                systemProperty 'selfmcp.window', project.property('selfmcp_window').toString()
+            }
         }
 
         server {
@@ -78,13 +81,16 @@ dependencies {
     localRuntime("dev.architectury:architectury-neoforge:${architectury_version}") {
         transitive = false
     }
-    localRuntime("dev.ftb.mods:ftb-library-neoforge:${ftb_library_version}") {
+    def rtFtbLibraryVersion = providers.gradleProperty('runtime_ftb_library_version').orElse(ftb_library_version).get()
+    def rtFtbTeamsVersion = providers.gradleProperty('runtime_ftb_teams_version').orElse(ftb_teams_version).get()
+    def rtFtbQuestsVersion = providers.gradleProperty('runtime_ftb_quests_version').orElse(ftb_quests_version).get()
+    localRuntime("dev.ftb.mods:ftb-library-neoforge:${rtFtbLibraryVersion}") {
         transitive = false
     }
-    localRuntime("dev.ftb.mods:ftb-teams-neoforge:${ftb_teams_version}") {
+    localRuntime("dev.ftb.mods:ftb-teams-neoforge:${rtFtbTeamsVersion}") {
         transitive = false
     }
-    localRuntime("dev.ftb.mods:ftb-quests-neoforge:${ftb_quests_version}") {
+    localRuntime("dev.ftb.mods:ftb-quests-neoforge:${rtFtbQuestsVersion}") {
         transitive = false
     }
 }
