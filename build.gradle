@@ -18,6 +18,19 @@ sourceSets.main.resources {
     srcDir 'src/generated/resources'
 }
 
+configurations {
+    // 新版 FTB Quests 2101.1.40+ 独立编译依赖，仅用于 ftbV41 适配源码集，不进入默认运行时类路径
+    ftbV41Deps
+}
+
+sourceSets {
+    ftbV41 {
+        java {
+            srcDir 'src/ftbV41/java'
+        }
+    }
+}
+
 repositories {
     maven { url = 'https://maven.ftb.dev/releases' }
     maven { url = 'https://maven.architectury.dev/' }
@@ -31,6 +44,9 @@ neoForge {
     runs {
         client {
             client()
+            if (project.hasProperty('selfmcp_window')) {
+                systemProperty 'selfmcp.window', project.property('selfmcp_window').toString()
+            }
         }
 
         server {
@@ -47,6 +63,7 @@ neoForge {
     mods {
         "${mod_id}" {
             sourceSet sourceSets.main
+            sourceSet sourceSets.ftbV41
         }
     }
 }
@@ -54,6 +71,11 @@ neoForge {
 configurations {
     runtimeClasspath.extendsFrom localRuntime
 }
+
+sourceSets.ftbV41.compileClasspath += sourceSets.main.output + configurations.ftbV41Deps +
+        configurations.compileClasspath.filter { File f ->
+            !f.name.startsWith('ftb-quests-') && !f.name.startsWith('ftb-library-')
+        }
 
 dependencies {
     implementation "org.hp.hpslib:hpslib:${hpslib_version}"
@@ -66,21 +88,30 @@ dependencies {
     compileOnly("dev.ftb.mods:ftb-quests-neoforge:${ftb_quests_version}") {
         transitive = false
     }
+    ftbV41Deps("dev.ftb.mods:ftb-library-neoforge:${ftb_library_v41_version}") {
+        transitive = false
+    }
+    ftbV41Deps("dev.ftb.mods:ftb-quests-neoforge:${ftb_quests_v41_version}") {
+        transitive = false
+    }
     compileOnly("maven.modrinth:watermedia:${watermedia_version}") {
         transitive = false
     }
     compileOnly("dev.latvian.mods:kubejs-neoforge:2101.7.2-build.277")
 
+    def rtFtbLibraryVersion = providers.gradleProperty('runtime_ftb_library_version').orElse(ftb_library_version).get()
+    def rtFtbTeamsVersion = providers.gradleProperty('runtime_ftb_teams_version').orElse(ftb_teams_version).get()
+    def rtFtbQuestsVersion = providers.gradleProperty('runtime_ftb_quests_version').orElse(ftb_quests_version).get()
     localRuntime("dev.architectury:architectury-neoforge:${architectury_version}") {
         transitive = false
     }
-    localRuntime("dev.ftb.mods:ftb-library-neoforge:${ftb_library_version}") {
+    localRuntime("dev.ftb.mods:ftb-library-neoforge:${rtFtbLibraryVersion}") {
         transitive = false
     }
-    localRuntime("dev.ftb.mods:ftb-teams-neoforge:${ftb_teams_version}") {
+    localRuntime("dev.ftb.mods:ftb-teams-neoforge:${rtFtbTeamsVersion}") {
         transitive = false
     }
-    localRuntime("dev.ftb.mods:ftb-quests-neoforge:${ftb_quests_version}") {
+    localRuntime("dev.ftb.mods:ftb-quests-neoforge:${rtFtbQuestsVersion}") {
         transitive = false
     }
     localRuntime("maven.modrinth:watermedia:${watermedia_version}") {
@@ -117,6 +148,10 @@ neoForge.ideSyncTask generateModMetadata
 
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
+}
+
+tasks.named('jar') {
+    from sourceSets.ftbV41.output
 }
 
 tasks.withType(JavaExec).configureEach {

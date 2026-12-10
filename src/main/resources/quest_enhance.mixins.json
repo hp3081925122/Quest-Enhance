@@ -2,6 +2,7 @@
   "required": true,
   "minVersion": "0.8",
   "package": "com.quest_enhance.mixin",
+  "plugin": "com.quest_enhance.mixin.QuestEnhanceMixinPlugin",
   "compatibilityLevel": "JAVA_21",
   "mixins": [
     "BaseQuestFileAccessor",
@@ -28,8 +29,11 @@
     "AdvancementTaskAccessor",
     "KillTaskAccessor",
     "MultilineTextEditorScreenMixin",
+    "MultilineTextEditorScreenLegacyMixin",
+    "MultilineTextEditorScreenV41Mixin",
     "ModpackButtonMixin",
-    "QuestDescriptionFieldMixin",
+    "QuestDescriptionFieldLegacyMixin",
+    "QuestDescriptionFieldV41Mixin",
     "PanelMixin",
     "QuestButtonMixin",
     "QuestButtonAccessor",
@@ -44,8 +48,12 @@
     "ToastQuestObjectMixin",
     "TextFieldAccessor",
     "TextFieldMixin",
+    "TextContentLineV41Mixin",
+    "TextUtilsV41Mixin",
     "ViewQuestPanelBackgroundMixin",
-    "ViewQuestPanelMixin"
+    "ViewQuestPanelMixin",
+    "ViewQuestPanelLegacyMixin",
+    "ViewQuestPanelV41Mixin"
   ],
   "injectors": {
     "defaultRequire": 1

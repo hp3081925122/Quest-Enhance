@@ -1,49 +1,41 @@
-package com.quest_enhance.mixin;
+package com.quest_enhance.client.description;
 
 import com.quest_enhance.QuestEnhance;
 import com.quest_enhance.client.integration.PonderIntegration;
-import com.quest_enhance.client.description.QuestDescriptionTable;
-import com.quest_enhance.client.description.QuestDescriptionVideo;
 import com.quest_enhance.client.media.VideoSupport;
 import com.quest_enhance.common.description.QuestDescriptionComponents;
+import com.quest_enhance.mixin.TextFieldAccessor;
 import dev.ftb.mods.ftblibrary.ui.Theme;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.Style;
 import net.minecraft.resources.ResourceLocation;
-import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-@Mixin(targets = "dev.ftb.mods.ftbquests.client.gui.quests.ViewQuestPanel$QuestDescriptionField", remap = false)
-public abstract class QuestDescriptionFieldMixin {
-    // 表格描述行使用自定义网格渲染替代普通文字绘制
-    @Inject(method = "draw", at = @At("HEAD"), cancellable = true)
-    private void quest_enhance$draw_table(
+// 复用任务描述文本控件的表格渲染、本地视频点击与思索点击处理逻辑，供新旧 FTB Mixin 共用。
+public final class QuestDescriptionFieldHook {
+    private QuestDescriptionFieldHook() {
+    }
+
+    public static void drawTable(
+            Object self,
             GuiGraphics graphics,
             Theme theme,
             int x,
             int y,
             int width,
-            int height,
             CallbackInfo callback_info
     ) {
-        Component raw_text = ((TextFieldAccessor) (Object) this).quest_enhance$get_raw_text();
+        Component raw_text = ((TextFieldAccessor) self).quest_enhance$get_raw_text();
         QuestDescriptionTable.find(raw_text).ifPresent(table -> {
             QuestDescriptionTable.draw(graphics, theme, x, y, width, table);
             callback_info.cancel();
         });
     }
 
-    // 优先处理描述中的本地视频点击事件，避免交给原生翻页逻辑
-    @Inject(method = "handleCustomClickEvent", at = @At("HEAD"), cancellable = true)
-    private void quest_enhance$open_description_video(
-            Style style,
-            CallbackInfoReturnable<Boolean> callback_info
-    ) {
+    public static void handleVideoClick(Style style, CallbackInfoReturnable<Boolean> callback_info) {
         if (style == null || style.getClickEvent() == null) {
             return;
         }
@@ -71,12 +63,7 @@ public abstract class QuestDescriptionFieldMixin {
         callback_info.setReturnValue(true);
     }
 
-    // 优先处理思索组件，避免交给 FTB Quests 的 CHANGE_PAGE 逻辑。
-    @Inject(method = "handleCustomClickEvent", at = @At("HEAD"), cancellable = true)
-    private void quest_enhance$open_ponder(
-            Style style,
-            CallbackInfoReturnable<Boolean> callback_info
-    ) {
+    public static void handlePonderClick(Style style, CallbackInfoReturnable<Boolean> callback_info) {
         if (style == null || style.getClickEvent() == null) {
             return;
         }

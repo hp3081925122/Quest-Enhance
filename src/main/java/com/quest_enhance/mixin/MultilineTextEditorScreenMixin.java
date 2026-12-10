@@ -4,16 +4,13 @@ import com.quest_enhance.QuestEnhance;
 import com.quest_enhance.client.canvas.ChapterCanvasGif;
 import com.quest_enhance.client.clipboard.ChapterClipboardImage;
 import com.quest_enhance.client.clipboard.WindowsClipboardImage;
+import com.quest_enhance.client.description.DescriptionWidthHolder;
 import com.quest_enhance.client.description.QuestDescriptionGif;
 import com.quest_enhance.client.description.QuestDescriptionWidthContext;
-import dev.ftb.mods.ftblibrary.config.ConfigCallback;
-import dev.ftb.mods.ftblibrary.config.ListConfig;
-import dev.ftb.mods.ftblibrary.config.StringConfig;
 import dev.ftb.mods.ftblibrary.ui.MultilineTextBox;
 import dev.ftb.mods.ftblibrary.ui.input.Key;
 import dev.ftb.mods.ftblibrary.util.client.ImageComponent;
 import dev.ftb.mods.ftbquests.client.gui.MultilineTextEditorScreen;
-import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.neoforged.fml.loading.FMLPaths;
 import org.hp.hpslib.ftbquests.editor.QuestDescriptionEditorAccess;
@@ -25,8 +22,6 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.ModifyVariable;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 import javax.imageio.ImageIO;
@@ -36,8 +31,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 
+// 新旧 FTB Quests 共用的多行描述编辑器 Mixin：保存内容宽度并支持剪贴板粘贴图片与 GIF。
 @Mixin(value = MultilineTextEditorScreen.class, remap = false)
-public abstract class MultilineTextEditorScreenMixin {
+public abstract class MultilineTextEditorScreenMixin implements DescriptionWidthHolder {
     @Unique
     private int quest_enhance$description_content_width;
 
@@ -45,32 +41,16 @@ public abstract class MultilineTextEditorScreenMixin {
     @Final
     private MultilineTextBox textBox;
 
-    // 接收任务节点介绍面板的内容宽度，其他多行编辑器保持原有默认尺寸
-    @Inject(method = "<init>", at = @At("RETURN"))
-    private void quest_enhance$receive_description_width(
-            Component title,
-            ListConfig<String, StringConfig> config,
-            ConfigCallback callback,
-            CallbackInfo callback_info
-    ) {
-        this.quest_enhance$description_content_width = QuestDescriptionWidthContext.consume();
+    @Override
+    @Unique
+    public int quest_enhance$getDescriptionContentWidth() {
+        return this.quest_enhance$description_content_width;
     }
 
-    // 打开 FTB 原生图片选择器时绑定当前任务介绍内容宽度
-    @Inject(method = "openImageSelector", at = @At("HEAD"))
-    private void quest_enhance$activate_description_width(CallbackInfo callback_info) {
-        QuestDescriptionWidthContext.activate(
-                this.quest_enhance$description_content_width > 0
-                        ? this.quest_enhance$description_content_width
-                        : 100
-        );
-    }
-
-    // 把描述编辑器中新建图片组件的自适应选项默认设为开启
-    @ModifyVariable(method = "openImageSelector", at = @At("STORE"), ordinal = 0)
-    private ImageComponent quest_enhance$enable_fit_by_default(ImageComponent component) {
-        component.setFit(true);
-        return component;
+    @Override
+    @Unique
+    public void quest_enhance$setDescriptionContentWidth(int content_width) {
+        this.quest_enhance$description_content_width = content_width;
     }
 
     // 在任务描述文本框聚焦时优先处理剪贴板图片（支持截图位图、多选本地图片文件与 GIF 动图）
